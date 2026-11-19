@@ -218,11 +218,42 @@ func (r *CloudMapReconciler) createAndGetServiceImport(ctx context.Context, svc 
 	return r.getServiceImport(ctx, svc.Namespace, svc.Name)
 }
 
+// getDerivedService returns the derived Service for a ServiceImport and source cluster, verifying it is not another's
 func (r *CloudMapReconciler) getDerivedService(ctx context.Context, namespace string, name string, clusterId string) (*v1.Service, error) {
 	derivedName := DerivedName(namespace, name, clusterId)
 	existingService := &v1.Service{}
 	err := r.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: derivedName}, existingService)
-	return existingService, err
+	if err == nil {
+		// not a NotFound, so the caller stops instead of creating over another's object
+		if ownershipErr := VerifyDerivedServiceOwnership(existingService, name, clusterId); ownershipErr != nil {
+			r.Log.Error(ownershipErr, "refusing to reconcile a derived Service owned by another ServiceImport",
+				"namespace", namespace, "serviceImport", name, "clusterId", clusterId, "derivedName", derivedName)
+			return nil, ownershipErr
+		}
+		return existingService, nil
+	}
+	if !errors.IsNotFound(err) {
+		return nil, err
+	}
+
+	// adopt a derived Service named by an older controller, so upgrading does not orphan it
+	legacyService := &v1.Service{}
+	legacyName := LegacyDerivedName(namespace, name, clusterId)
+	if legacyErr := r.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: legacyName}, legacyService); legacyErr != nil {
+		// retry rather than orphan an adoptable Service we merely failed to read
+		if !errors.IsNotFound(legacyErr) {
+			return nil, legacyErr
+		}
+		return nil, err
+	}
+	if ownershipErr := VerifyDerivedServiceOwnership(legacyService, name, clusterId); ownershipErr != nil {
+		r.Log.Info("ignoring legacy-named derived Service owned by another ServiceImport",
+			"namespace", namespace, "serviceImport", name, "clusterId", clusterId, "legacyName", legacyName)
+		return nil, err
+	}
+	r.Log.Info("adopting derived Service created under the legacy name derivation",
+		"namespace", namespace, "serviceImport", name, "clusterId", clusterId, "legacyName", legacyName)
+	return legacyService, nil
 }
 
 func (r *CloudMapReconciler) createAndGetDerivedService(ctx context.Context, svcImport *multiclusterv1alpha1.ServiceImport, clusterId string, svcPorts []*model.Port) (*v1.Service, error) {
@@ -236,9 +267,13 @@ func (r *CloudMapReconciler) createAndGetDerivedService(ctx context.Context, svc
 }
 
 func (r *CloudMapReconciler) updateEndpointSlices(ctx context.Context, svcImport *multiclusterv1alpha1.ServiceImport, desiredEndpoints []*model.Endpoint, svc *v1.Service, clusterId string) error {
+	// scope to this ServiceImport; LabelSourceCluster is omitted as slices predating v0.3.0 lack it
 	existingSlicesList := discovery.EndpointSliceList{}
 	if err := r.Client.List(ctx, &existingSlicesList,
-		client.InNamespace(svc.Namespace), client.MatchingLabels{discovery.LabelServiceName: svc.Name}); err != nil {
+		client.InNamespace(svc.Namespace), client.MatchingLabels{
+			discovery.LabelServiceName: svc.Name,
+			LabelServiceImportName:     svcImport.Name,
+		}); err != nil {
 		return err
 	}
 

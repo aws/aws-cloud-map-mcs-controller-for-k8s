@@ -1,9 +1,13 @@
 package controllers
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 
 	multiclusterv1alpha1 "github.com/aws/aws-cloud-map-mcs-controller-for-k8s/pkg/apis/multicluster/v1alpha1"
@@ -38,6 +42,15 @@ const (
 
 	// ValueEndpointSliceManagedBy indicates the name of the entity that manages the EndpointSlice.
 	ValueEndpointSliceManagedBy = "aws-cloud-map-mcs-controller-for-k8s"
+
+	// derivedNamePrefix prefixes the name of every derived Service
+	derivedNamePrefix = "imported-"
+
+	// derivedNameHashLength is the digest characters kept in a derived Service name; 32 gives 160 bits and a 41-character name
+	derivedNameHashLength = 32
+
+	// legacyDerivedNameHashLength is the digest length used up to v0.3.1
+	legacyDerivedNameHashLength = 10
 )
 
 // ServicePortToPort converts a k8s service port to internal model port
@@ -152,11 +165,43 @@ func GetClusterIpsFromServices(services []*v1.Service) []string {
 	return clusterIPs
 }
 
+// ErrDerivedServiceNotOwned indicates a derived Service was created for a different ServiceImport or source cluster
+var ErrDerivedServiceNotOwned = errors.New("derived Service belongs to a different ServiceImport or source cluster")
+
+// frameFields encodes fields for hashing as length-prefixed values, so distinct inputs cannot share an encoding
+func frameFields(fields ...string) []byte {
+	var buf bytes.Buffer
+	for _, field := range fields {
+		buf.WriteString(strconv.Itoa(len(field)))
+		buf.WriteByte(':')
+		buf.WriteString(field)
+	}
+	return buf.Bytes()
+}
+
 // DerivedName computes the "placeholder" name for an imported service
 func DerivedName(namespace string, name string, clusterId string) string {
 	hash := sha256.New()
+	hash.Write(frameFields(namespace, name, clusterId))
+	return derivedNamePrefix + strings.ToLower(base32.HexEncoding.WithPadding(base32.NoPadding).EncodeToString(hash.Sum(nil)))[:derivedNameHashLength]
+}
+
+// LegacyDerivedName computes the derived name used up to v0.3.1, for adopting objects created before the upgrade
+func LegacyDerivedName(namespace string, name string, clusterId string) string {
+	hash := sha256.New()
 	hash.Write([]byte(namespace + name + clusterId))
-	return "imported-" + strings.ToLower(base32.HexEncoding.WithPadding(base32.NoPadding).EncodeToString(hash.Sum(nil)))[:10]
+	return derivedNamePrefix + strings.ToLower(base32.HexEncoding.WithPadding(base32.NoPadding).EncodeToString(hash.Sum(nil)))[:legacyDerivedNameHashLength]
+}
+
+// VerifyDerivedServiceOwnership checks the labels recording which ServiceImport and source cluster a derived Service was created for
+func VerifyDerivedServiceOwnership(svc *v1.Service, svcImportName string, clusterId string) error {
+	originatingName := svc.Labels[LabelDerivedServiceOriginatingName]
+	sourceCluster := svc.Labels[LabelSourceCluster]
+	if originatingName != svcImportName || sourceCluster != clusterId {
+		return fmt.Errorf("%w: service %q has originating-name %q (expected %q) and source-cluster %q (expected %q)",
+			ErrDerivedServiceNotOwned, svc.Name, originatingName, svcImportName, sourceCluster, clusterId)
+	}
+	return nil
 }
 
 // CreateServiceImportStruct creates struct representation of a ServiceImport
