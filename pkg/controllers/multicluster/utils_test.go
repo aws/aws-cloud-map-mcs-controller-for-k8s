@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"errors"
 	"reflect"
 	"strconv"
 	"testing"
@@ -567,6 +568,95 @@ func TestDerivedService(t *testing.T) {
 	}
 	assert.Equal(t, numTests, len(derivedServiceMap))
 	assert.True(t, DerivedName(test.HttpNsName, test.SvcName, test.ClusterId1) != DerivedName(test.HttpNsName, test.SvcName, test.ClusterId2))
+
+	assert.Equal(t, "imported-jd11p6fnnvm75gaauago20g8tqtgpds4", DerivedName(test.HttpNsName, test.SvcName, test.ClusterId1),
+		"changing the derivation renames every derived Service in every cluster")
+	assert.LessOrEqual(t, len(DerivedName(test.HttpNsName, test.SvcName, test.ClusterId1)), 63,
+		"derived name must fit a Kubernetes object name")
+}
+
+func TestDerivedNameFieldBoundaries(t *testing.T) {
+	tests := []struct {
+		name                          string
+		namespaceA, nameA, clusterIdA string
+		namespaceB, nameB, clusterIdB string
+	}{
+		{
+			name:       "name and cluster id boundary",
+			namespaceA: "ns", nameA: "ab", clusterIdA: "c",
+			namespaceB: "ns", nameB: "a", clusterIdB: "bc",
+		},
+		{
+			name:       "namespace and name boundary",
+			namespaceA: "ns", nameA: "x", clusterIdA: "yz",
+			namespaceB: "nsx", nameB: "y", clusterIdB: "z",
+		},
+		{
+			name:       "empty cluster id",
+			namespaceA: "ns", nameA: "svc", clusterIdA: "",
+			namespaceB: "ns", nameB: "sv", clusterIdB: "c",
+		},
+		{
+			name:       "hyphen either side of the boundary",
+			namespaceA: "ns", nameA: "a-b", clusterIdA: "c",
+			namespaceB: "ns", nameB: "a", clusterIdB: "-bc",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.namespaceA+tt.nameA+tt.clusterIdA, tt.namespaceB+tt.nameB+tt.clusterIdB,
+				"inputs must differ only in where the field boundaries fall, otherwise this case proves nothing")
+			assert.NotEqual(t,
+				DerivedName(tt.namespaceA, tt.nameA, tt.clusterIdA),
+				DerivedName(tt.namespaceB, tt.nameB, tt.clusterIdB),
+				"distinct field triples must not share a derived name")
+		})
+	}
+}
+
+func TestLegacyDerivedName(t *testing.T) {
+	assert.Equal(t, "imported-vm6pdvp7di", LegacyDerivedName(test.HttpNsName, test.SvcName, test.ClusterId1),
+		"must keep reproducing pre-v0.3.1 names, otherwise it will not find the objects it exists to adopt")
+	assert.Equal(t, "imported-i8hm9c3um2", LegacyDerivedName(test.HttpNsName, test.SvcName, test.ClusterId2))
+}
+
+func TestVerifyDerivedServiceOwnership(t *testing.T) {
+	derivedService := func(originatingName string, sourceCluster string) *v1.Service {
+		return &v1.Service{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: test.HttpNsName,
+				Name:      DerivedName(test.HttpNsName, originatingName, sourceCluster),
+				Labels: map[string]string{
+					LabelDerivedServiceOriginatingName: originatingName,
+					LabelSourceCluster:                 sourceCluster,
+				},
+			},
+		}
+	}
+	tests := []struct {
+		name          string
+		service       *v1.Service
+		svcImportName string
+		clusterId     string
+		expectOwned   bool
+	}{
+		{"labels match", derivedService(test.SvcName, test.ClusterId1), test.SvcName, test.ClusterId1, true},
+		{"different originating service", derivedService("other-svc", test.ClusterId1), test.SvcName, test.ClusterId1, false},
+		{"different source cluster", derivedService(test.SvcName, test.ClusterId2), test.SvcName, test.ClusterId1, false},
+		{"labels absent", &v1.Service{ObjectMeta: metav1.ObjectMeta{Name: "imported-whatever"}}, test.SvcName, test.ClusterId1, false},
+		{"empty expectations", derivedService(test.SvcName, test.ClusterId1), "", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := VerifyDerivedServiceOwnership(tt.service, tt.svcImportName, tt.clusterId)
+			if tt.expectOwned {
+				assert.NoError(t, err)
+				return
+			}
+			assert.True(t, errors.Is(err, ErrDerivedServiceNotOwned),
+				"callers distinguish this from a NotFound, so it must wrap ErrDerivedServiceNotOwned; got %v", err)
+		})
+	}
 }
 
 func TestCreateServiceImportStruct(t *testing.T) {
@@ -809,7 +899,7 @@ func TestCreateDerivedServiceAnnotation(t *testing.T) {
 				name:       test.SvcName,
 				clusterIds: []string{test.ClusterId1, test.ClusterId2},
 			},
-			want: "[{\"cluster\":\"test-mcs-clusterid-1\",\"derived-service\":\"imported-vm6pdvp7di\"},{\"cluster\":\"test-mcs-clusterid-2\",\"derived-service\":\"imported-i8hm9c3um2\"}]",
+			want: "[{\"cluster\":\"test-mcs-clusterid-1\",\"derived-service\":\"imported-jd11p6fnnvm75gaauago20g8tqtgpds4\"},{\"cluster\":\"test-mcs-clusterid-2\",\"derived-service\":\"imported-ba82iitu2h2lvna46e0l4is3ji6kim3m\"}]",
 		},
 	}
 	for _, tt := range tests {

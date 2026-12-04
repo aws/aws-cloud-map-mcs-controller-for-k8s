@@ -478,7 +478,7 @@ Inspecting the MCS-Controller logs in Cluster 2, we see that the controller has 
 ```bash
 $ kubectl logs cloud-map-mcs-controller-manager-5b9f959fc9-v72s4 -c manager --namespace cloud-map-mcs-system
 {"level":"info","ts":1665108822.2781157,"logger":"controllers.Cloudmap","msg":"created ServiceImport","namespace":"demo","name":"nginx-hello"}
-{"level":"info","ts":1665108824.2420218,"logger":"controllers.Cloudmap","msg":"created derived Service","namespace":"demo","name":"imported-9cfu7k5mkr"}
+{"level":"info","ts":1665108824.2420218,"logger":"controllers.Cloudmap","msg":"created derived Service","namespace":"demo","name":"imported-hpql6qkiguab2a3nlbm291ij32kfmlb5"}
 {"level":"info","ts":1665108824.2501283,"logger":"controllers.Cloudmap","msg":"ServiceImport IPs need update","ServiceImport IPs":[],"cluster IPs":["172.20.80.119"]}
 {"level":"info","ts":1665108824.2618752,"logger":"controllers.Cloudmap","msg":"updated ServiceImport","namespace":"demo","name":"nginx-hello","IP":["172.20.80.119"],"ports":[{"protocol":"TCP","port":80}]}
 ```
@@ -491,7 +491,7 @@ apiVersion: multicluster.x-k8s.io/v1alpha1
 kind: ServiceImport
 metadata:
   annotations:
-    multicluster.k8s.aws/derived-service: '[{"cluster":"cls1","derived-service":"imported-9cfu7k5mkr"}]'
+    multicluster.k8s.aws/derived-service: '[{"cluster":"cls1","derived-service":"imported-hpql6qkiguab2a3nlbm291ij32kfmlb5"}]'
   creationTimestamp: "2022-10-07T02:13:42Z"
   generation: 2
   name: nginx-hello
@@ -514,8 +514,8 @@ And the corresponding Cluster 2 Kubernetes Endpoint Slice:
 
 ```bash
 $ kubectl get endpointslices.discovery.k8s.io -n demo
-NAME                        ADDRESSTYPE   PORTS   ENDPOINTS                               AGE
-imported-9cfu7k5mkr-dc7q9   IPv4          80      10.10.78.125,10.10.86.76,10.10.66.181   14m
+NAME                                             ADDRESSTYPE   PORTS   ENDPOINTS                               AGE
+imported-hpql6qkiguab2a3nlbm291ij32kfmlb5-dc7q9   IPv4          80      10.10.78.125,10.10.86.76,10.10.66.181   14m
 ```
 
 Important points to note:
