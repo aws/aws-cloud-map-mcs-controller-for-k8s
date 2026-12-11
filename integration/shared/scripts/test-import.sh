@@ -18,7 +18,10 @@ do
     exit 1
   fi
 
-  imports=$($KUBECTL_BIN get endpointslices -o json --namespace $NAMESPACE | \
+  # Scope to the service under test; a namespace-wide match also picks up a
+  # previous scenario's leftover derived objects.
+  imports=$($KUBECTL_BIN get endpointslices -o json --namespace "$NAMESPACE" \
+    -l "multicluster.kubernetes.io/service-name=$SERVICE" | \
     jq '.items[] | select(.metadata.ownerReferences[].name | startswith("imported")) | .endpoints[].addresses[0]')
   echo "import endpoint list from kubectl:"
   echo "$imports"
@@ -26,17 +29,14 @@ do
   import_count=$(echo "$imports" | wc -l | xargs)
 done
 
-echo "$imports" | tr -d '"' | while read -r import; do
+while read -r import; do
   echo "checking import: $import"
-  if ! echo "$endpoints" | grep -q "$import" ; then
+  # Whole-address match: unanchored, 10.244.0.1 matches 10.244.0.12.
+  if ! echo "$endpoints" | tr ',' '\n' | grep -qxF "$import" ; then
     echo "exported endpoint not found: $import"
     exit 1
   fi
-done
-
-if [ $? -ne 0 ]; then
-    exit $?
-fi
+done <<< "$(echo "$imports" | tr -d '"')"
 
 echo "matched all imports to exported endpoints"
 exit 0
