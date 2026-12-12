@@ -181,8 +181,18 @@ goimports-bin: ## Download mockgen
 	$(call go-get-tool,$(GOIMPORTS),golang.org/x/tools/cmd/goimports@v0.1.12)
 
 KIND = $(shell pwd)/bin/kind
+KIND_VERSION = v0.27.0
+KIND_OS = $(shell uname -s | tr '[:upper:]' '[:lower:]')
+KIND_ARCH = $(shell uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 kind: ## Download kind
-	$(call go-get-tool,$(KIND),sigs.k8s.io/kind@v0.14.0)
+# Prebuilt binary, not `go install`: kind v0.27.0 declares go 1.23, which would
+# force the whole build onto a newer toolchain than the released image uses.
+ifneq ($(shell test -f $(KIND); echo $$?), 0)
+	@echo Getting kind...
+	@mkdir -p $(shell pwd)/bin
+	curl -sSfLo $(KIND) https://kind.sigs.k8s.io/dl/$(KIND_VERSION)/kind-$(KIND_OS)-$(KIND_ARCH)
+	chmod +x $(KIND)
+endif
 
 # go-get-tool will 'go get' any package $2 and install it to $1.
 PROJECT_DIR := $(shell dirname $(abspath $(lastword $(MAKEFILE_LIST))))
