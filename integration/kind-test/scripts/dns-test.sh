@@ -7,7 +7,8 @@ fi
 
 # Helper function to verify DNS results
 checkDNS() {
-    dns_addresses_count=$(echo "$1" | wc -l | xargs)
+    # Count non-empty lines; `wc -l` reports 1 for an empty dig result.
+    dns_addresses_count=$(echo "$1" | grep -c . || true)
 
     if [ "$SERVICE_TYPE" = "Headless" ]; then
         if [ "$dns_addresses_count" -ne "$expected_endpoint_count" ]; then
@@ -34,16 +35,19 @@ expected_endpoint_count=$1
 $KUBECTL_BIN apply -f "$KIND_CONFIGS/dnsutils-pod.yaml"
 $KUBECTL_BIN wait --for=condition=ready pod/dnsutils # wait until pod is deployed
 
+# Fully qualified, so resolution does not depend on the pod's search list.
+FQDN="$SERVICE.$NAMESPACE.svc.clusterset.local."
+
 # Perform a dig to cluster-local CoreDNS
 # TODO: parse dig outputs for more precise verification - check specifics IPs?
 if [[ $ADDRESS_TYPE == "IPv4" ]]; then
     echo "performing dig for A records for IPv4..."
-    addresses=$($KUBECTL_BIN exec dnsutils -- dig +all +ans $SERVICE.$NAMESPACE.svc.clusterset.local +short)
+    addresses=$($KUBECTL_BIN exec dnsutils -- dig +all +ans "$FQDN" +short)
     exit_code=$?
     echo "$addresses"
 elif [[ $ADDRESS_TYPE == "IPv6" ]]; then
     echo "performing dig for AAAA records for IPv6..."
-    addresses=$($KUBECTL_BIN exec dnsutils -- dig AAAA +all +ans $SERVICE.$NAMESPACE.svc.clusterset.local +short)
+    addresses=$($KUBECTL_BIN exec dnsutils -- dig AAAA +all +ans "$FQDN" +short)
     exit_code=$?
     echo "$addresses"
 else
@@ -52,7 +56,7 @@ else
 fi
 
 if [ "$exit_code" -ne 0 ]; then
-    echo "ERROR: Unable to dig service $SERVICE.$NAMESPACE.svc.clusterset.local"
+    echo "ERROR: Unable to dig service $FQDN"
     exit $exit_code
 fi
 
@@ -60,12 +64,12 @@ fi
 checkDNS "$addresses"
 
 echo "performing dig for SRV records..."
-addresses=$($KUBECTL_BIN exec dnsutils -- dig +all +ans $SERVICE.$NAMESPACE.svc.clusterset.local. SRV +short)
+addresses=$($KUBECTL_BIN exec dnsutils -- dig +all +ans "$FQDN" SRV +short)
 exit_code=$?
 echo "$addresses"
 
 if [ "$exit_code" -ne 0 ]; then
-    echo "ERROR: Unable to dig service $SERVICE.$NAMESPACE.svc.clusterset.local"
+    echo "ERROR: Unable to dig service $FQDN"
     exit $exit_code
 fi
 

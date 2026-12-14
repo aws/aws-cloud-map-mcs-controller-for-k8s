@@ -4,6 +4,12 @@
 
 set -e
 
+# Without this a missing or zero count skips the loop and reports success.
+if [[ ! "${1:-}" =~ ^[0-9]+$ ]] || [ "$1" -lt 1 ] ; then
+  echo "usage: poll-endpoints.sh <expected endpoint count >= 1>" >&2
+  exit 1
+fi
+
 endpt_count=0
 poll_count=0
 while ((endpt_count < $1))
