@@ -32,3 +32,30 @@ jobs:
       uses: golangci/golangci-lint-action@v5
       with:
         version: v1.50.1
+
+  image-architecture:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            machine: Advanced Micro Devices X86-64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: AArch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+    - uses: actions/checkout@v4
+    - name: Build and verify manager image
+      env:
+        ARCH: ${{ matrix.arch }}
+        MACHINE: ${{ matrix.machine }}
+      run: |
+        docker buildx build --platform "linux/$ARCH" --load -t controller-test .
+        test "$(docker image inspect controller-test --format '{{.Os}}/{{.Architecture}}')" = "linux/$ARCH"
+        container=$(docker create --platform "linux/$ARCH" controller-test)
+        docker cp "$container:/manager" ./manager-image
+        docker rm "$container"
+        readelf -h ./manager-image | grep -F "$MACHINE"
+        docker run --rm --platform "linux/$ARCH" controller-test --help
